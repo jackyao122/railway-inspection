@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>企业级巡视系统 (DB版)</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/dexie/3.2.4/dexie.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+    <style>
+        :root {
+            --primary-color: #1890ff;
+            --bg-color: #f5f6fa;
+            --text-main: #333;
+            --border-color: #eee;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            padding-bottom: 90px;
+        }
+
+        /* 顶部导航 */
+        .nav-bar {
+            background: #fff; height: 44px;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0 16px; font-size: 17px; font-weight: 600;
+            border-bottom: 1px solid #ddd; position: sticky; top: 0; z-index: 100;
+        }
+        .nav-btn { font-size: 14px; color: var(--primary-color); cursor: pointer; }
+
+        .container { padding: 12px; }
+
+        /* 卡片样式 */
+        .card {
+            background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 12px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+        .card-header {
+            display: flex; justify-content: space-between; align-items: flex-start;
+            margin-bottom: 10px; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;
+        }
+        .card-title { font-size: 16px; font-weight: bold; flex: 1; margin-right: 8px; }
+        .tag { font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid transparent; }
+        .tag-hv { background-color: #fff1f0; color: #f5222d; border-color: #ffa39e; }
+
+        .info-row { display: flex; margin-bottom: 6px; font-size: 13px; color: #666; }
+        .info-label { width: 70px; flex-shrink: 0; color: #999; }
+        .info-value { flex: 1; }
+
+        /* 交互区域 */
+        .input-group { margin-top: 10px; background: #f9f9f9; padding: 8px; border-radius: 6px; }
+        .input-label { font-size: 12px; font-weight: bold; color: #555; margin-bottom: 4px; display: block; }
+        
+        textarea {
+            width: 100%; border: 1px solid #ddd; border-radius: 4px; padding: 8px;
+            font-size: 14px; height: 50px; resize: none;
+        }
+
+        /* 图片网格 */
+        .photo-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
+        .photo-item {
+            width: 60px; height: 60px; border-radius: 4px; position: relative;
+            background-color: #eee; overflow: hidden;
+        }
+        .photo-item img { width: 100%; height: 100%; object-fit: cover; }
+        .del-btn {
+            position: absolute; top: 0; right: 0; width: 18px; height: 18px;
+            background: rgba(0,0,0,0.6); color: #fff; font-size: 14px;
+            text-align: center; line-height: 16px; cursor: pointer;
+        }
+        .upload-wrapper {
+            width: 60px; height: 60px; border: 1px dashed #ccc; border-radius: 4px;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: #aaa; position: relative; background: #fff;
+        }
+        .upload-wrapper input { position: absolute; width: 100%; height: 100%; opacity: 0; top: 0; left: 0; }
+
+        /* 底部加载更多 & 操作栏 */
+        .load-more {
+            text-align: center; padding: 15px; color: #888; font-size: 14px; cursor: pointer;
+        }
+        .footer-bar {
+            position: fixed; bottom: 0; left: 0; right: 0; background: #fff;
+            padding: 10px 16px; box-shadow: 0 -2px 10px rgba(0,0,0,0.05);
+            display: flex; justify-content: space-between; align-items: center; z-index: 100;
+        }
+        .btn-submit {
+            background-color: #52c41a; color: #fff; border: none; padding: 10px 20px;
+            border-radius: 20px; font-size: 15px; font-weight: 500;
+        }
+        .status-text { font-size: 12px; color: #888; }
+
+        /* Loading */
+        #loading-mask {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.9); z-index: 1000;
+            flex-direction: column; justify-content: center; align-items: center;
+        }
+        .spinner {
+            width: 30px; height: 30px; border: 3px solid #ddd; border-top-color: var(--primary-color);
+            border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 10px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div id="loading-mask">
+        <div class="spinner"></div>
+        <div id="loading-text">处理中...</div>
+    </div>
+
+    <div class="nav-bar">
+        <span>铁路环境巡视</span>
+        <span class="nav-btn" onclick="resetDatabase()">重置数据</span>
+    </div>
+
+    <div class="container" id="list-container">
+        </div>
+
+    <div class="load-more" id="load-more-btn" onclick="loadNextPage()">
+        点击加载更多...
+    </div>
+
+    <div class="footer-bar">
+        <div class="status-text" id="status-display">共 0 条数据</div>
+        <button class="btn-submit" onclick="exportToExcel()">导出 Excel (带图)</button>
+    </div>
+
+<script>
+    // ================== 1. 数据库初始化 (Dexie.js) ==================
+    // 定义数据库名 inspection_db，版本 1
+    const db = new Dexie("inspection_db");
+    
+    // 定义表结构：tasks 表，主键是自增 id
+    db.version(1).stores({
+        tasks: "++id, 线缆名称, 铁路里程" 
+    });
+
+    // 模拟的 3 条基础 JSON 数据（实际使用中可替换为几百条）
+    // 为了演示性能，稍后代码会复制这些数据来模拟大量记录
+    const initialDataTemplate = [
+      {
+        "铁路监管局": "上海", "铁路运输企业": "上海局", "铁路管理单位": "上海局淮安高铁基础设施段",
+        "线路名称": "盐通高速", "铁路里程": "上下行K27+820-K27+869", "上跨位置": "桥梁",
+        "开通时间": "2020-12-01", "是否具备下穿条件": "是", "线缆名称": "220kv牡牵46X2线（066#-068#）",
+        "竣工年份": "2020-11-01", "所在省份": "江苏省", "所属地区": "盐城市",
+        "产权单位": "国网盐城供电分公司", "高压/低压": "高压",
+        // 用户填写字段
+        "remarks": "", "images": [] 
+      },
+      {
+        "铁路监管局": "上海", "铁路运输企业": "上海局", "铁路管理单位": "上海局淮安高铁基础设施段",
+        "线路名称": "盐通高速", "铁路里程": "上下行K27+869-K27+918", "上跨位置": "桥梁",
+        "开通时间": "2020-12-01", "是否具备下穿条件": "是", "线缆名称": "220kv富牵46X1线（051#-052#）",
+        "竣工年份": "2020-11-01", "所在省份": "江苏省", "所属地区": "盐城市",
+        "产权单位": "国网盐城供电分公司", "高压/低压": "高压",
+        "remarks": "", "images": []
+      }
+    ];
+
+    // 分页配置
+    let currentPage = 0;
+    const pageSize = 20; // 每次加载20条，保证页面不卡
+    let totalCount = 0;
+
+    // ================== 2. 系统初始化逻辑 ==================
+    async function initSystem() {
+        toggleLoading(true, '正在初始化数据库...');
+        try {
+            totalCount = await db.tasks.count();
+            
+            if (totalCount === 0) {
+                // 如果数据库为空，模拟插入一些数据
+                console.log("数据库为空，正在导入模拟数据...");
+                
+                // --- 模拟生成 100 条数据用于测试性能 ---
+                let mockData = [];
+                for(let i=0; i < 50; i++) { // 复制 50 次 * 2条 = 100条
+                     mockData.push(...JSON.parse(JSON.stringify(initialDataTemplate)));
+                }
+                // 给每条数据加点区别，方便看
+                mockData.forEach((item, idx) => {
+                    item['线缆名称'] += ` (序号:${idx + 1})`;
+                });
+                
+                await db.tasks.bulkAdd(mockData);
+                totalCount = await db.tasks.count();
+                console.log(`成功导入 ${totalCount} 条数据`);
+            }
+            
+            document.getElementById('status-display').innerText = `共 ${totalCount} 条记录`;
+            await loadNextPage(); // 加载第一页
+            
+        } catch (err) {
+            alert('数据库初始化失败: ' + err);
+        } finally {
+            toggleLoading(false);
+        }
+    }
+
+    // ================== 3. 分页渲染逻辑 ==================
+    async function loadNextPage() {
+        if (totalCount > 0 && currentPage * pageSize >= totalCount) {
+            document.getElementById('load-more-btn').innerText = '没有更多数据了';
+            return;
+        }
+
+        toggleLoading(true, '加载中...');
+        
+        // 从 IndexedDB 读取一页数据
+        // offset: 跳过多少条, limit: 取多少条
+        const records = await db.tasks
+            .offset(currentPage * pageSize)
+            .limit(pageSize)
+            .toArray();
+
+        renderList(records);
+        currentPage++;
+        
+        toggleLoading(false);
+        
+        // 更新按钮状态
+        if (currentPage * pageSize >= totalCount) {
+            document.getElementById('load-more-btn').innerText = '没有更多数据了';
+            document.getElementById('load-more-btn').style.color = '#ccc';
+        }
+    }
+
+    function renderList(records) {
+        const container = document.getElementById('list-container');
+        
+        records.forEach(item => {
+            const div = document.createElement('div');
+            div.className = 'card';
+            // 使用 data-id 绑定数据库主键，方便后续更新
+            div.dataset.id = item.id;
+            
+            let imagesHtml = '';
+            // 渲染已有图片
+            if (item.images && item.images.length > 0) {
+                item.images.forEach((imgData, idx) => {
+                    imagesHtml += `
+                        <div class="photo-item">
+                            <img src="${imgData}" onclick="previewImage('${imgData}')">
+                            <div class="del-btn" onclick="deleteImage(${item.id}, ${idx})">×</div>
+                        </div>
+                    `;
+                });
+            }
+
+            div.innerHTML = `
+                <div class="card-header">
+                    <div class="card-title">${item['线缆名称']}</div>
+                    <div class="tag tag-hv">${item['高压/低压']}</div>
+                </div>
+                <div class="card-body">
+                    <div class="info-row"><span class="info-label">里程：</span><span class="info-value">${item['铁路里程']}</span></div>
+                    <div class="info-row"><span class="info-label">位置：</span><span class="info-value">${item['上跨位置']} (${item['所属地区']})</span></div>
+                    <div class="info-row"><span class="info-label">产权：</span><span class="info-value">${item['产权单位']}</span></div>
+                </div>
+                
+                <div class="input-group">
+                    <label class="input-label">备注说明</label>
+                    <textarea onchange="updateRemark(${item.id}, this.value)" placeholder="请输入情况...">${item.remarks || ''}</textarea>
+                </div>
+
+                <div class="input-group">
+                    <label class="input-label">现场照片</label>
+                    <div class="photo-list" id="gallery-${item.id}">
+                        ${imagesHtml}
+                        <div class="upload-wrapper">
+                            <span>+</span>
+                            <input type="file" accept="image/*" onchange="handleUpload(${item.id}, this)">
+                        </div>
+                    </div>
+                </div>
+            `;
+            container.appendChild(div);
+        });
+    }
+
+    // ================== 4. 交互与数据更新 (实时写入 DB) ==================
+    
+    // 更新备注
+    async function updateRemark(id, value) {
+        await db.tasks.update(id, { remarks: value });
+        console.log(`ID ${id} 备注已更新`);
+    }
+
+    // 图片上传处理 (含 Canvas 压缩)
+    async function handleUpload(id, input) {
+        if (!input.files || !input.files[0]) return;
+        
+        toggleLoading(true, '图片压缩存储中...');
+        const file = input.files[0];
+        
+        try {
+            const compressedBase64 = await compressImage(file);
+            
+            // 1. 获取当前记录
+            const record = await db.tasks.get(id);
+            // 2. 追加图片
+            const newImages = record.images ? [...record.images, compressedBase64] : [compressedBase64];
+            // 3. 更新数据库
+            await db.tasks.update(id, { images: newImages });
+            
+            // 4. 更新 UI (手动插入 DOM，不刷新整个列表以保持位置)
+            const gallery = document.getElementById(`gallery-${id}`);
+            const uploadBtn = gallery.querySelector('.upload-wrapper');
+            
+            const newDiv = document.createElement('div');
+            newDiv.className = 'photo-item';
+            // 注意：这里删除按钮的索引简单处理可能不准，最严谨是重绘该卡片。
+            // 为简化，这里演示重绘整个 Gallery 区域或刷新页面。
+            // 简单方案：直接重载该 ID 的数据来刷新 Gallery 比较稳妥
+            const updatedRecord = await db.tasks.get(id);
+            refreshGalleryDOM(gallery, updatedRecord, id);
+
+        } catch (e) {
+            alert('图片处理失败');
+            console.error(e);
+        } finally {
+            toggleLoading(false);
+            input.value = ''; // 清空 input 防止重复选同一张不触发 change
+        }
+    }
+
+    // 删除图片
+    async function deleteImage(id, imgIndex) {
+        if (!confirm('确定删除这张照片吗？')) return;
+        
+        const record = await db.tasks.get(id);
+        if (record && record.images) {
+            record.images.splice(imgIndex, 1);
+            await db.tasks.update(id, { images: record.images });
+            
+            const gallery = document.getElementById(`gallery-${id}`);
+            refreshGalleryDOM(gallery, record, id);
+        }
+    }
+
+    // 辅助：刷新某个卡片的图片区域
+    function refreshGalleryDOM(container, record, id) {
+        let html = '';
+        if (record.images) {
+            record.images.forEach((img, idx) => {
+                html += `
+                    <div class="photo-item">
+                        <img src="${img}" onclick="previewImage('${img}')">
+                        <div class="del-btn" onclick="deleteImage(${id}, ${idx})">×</div>
+                    </div>`;
+            });
+        }
+        html += `
+            <div class="upload-wrapper">
+                <span>+</span>
+                <input type="file" accept="image/*" onchange="handleUpload(${id}, this)">
+            </div>`;
+        container.innerHTML = html;
+    }
+
+    // 辅助：图片压缩 (复用之前的逻辑)
+    function compressImage(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (e) => {
+                const img = new Image();
+                img.src = e.target.result;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    const MAX_SIZE = 800; // 限制长宽
+                    let w = img.width, h = img.height;
+                    
+                    if (w > h && w > MAX_SIZE) { h *= MAX_SIZE/w; w = MAX_SIZE; }
+                    else if (h > w && h > MAX_SIZE) { w *= MAX_SIZE/h; h = MAX_SIZE; }
+                    
+                    canvas.width = w; canvas.height = h;
+                    ctx.drawImage(img, 0, 0, w, h);
+                    // 压缩质量 0.7
+                    resolve(canvas.toDataURL('image/jpeg', 0.7));
+                };
+                img.onerror = reject;
+            };
+            reader.onerror = reject;
+        });
+    }
+
+    // ================== 5. Excel 导出逻辑 ==================
+    async function exportToExcel() {
+        // 如果数据量巨大，导出可能会花点时间，甚至卡顿
+        toggleLoading(true, '正在生成报表(数据较多请耐心等待)...');
+        
+        try {
+            // 1. 获取所有数据 (IndexedDB 的容量完全没问题，但内存要注意)
+            // 如果是几千条+大图，可能需要流式处理。几百条通常直接 toArray 没问题。
+            const allRecords = await db.tasks.toArray();
+            
+            const workbook = new ExcelJS.Workbook();
+            const sheet = workbook.addWorksheet('巡视台账');
+            
+            sheet.columns = [
+                { header: 'ID', key: 'id', width: 8 },
+                { header: '线缆名称', key: 'name', width: 25 },
+                { header: '里程', key: 'mileage', width: 15 },
+                { header: '备注', key: 'remark', width: 30 },
+                { header: '现场照片', key: 'images', width: 50 }
+            ];
+
+            // 2. 填充数据
+            for (let i = 0; i < allRecords.length; i++) {
+                const rec = allRecords[i];
+                const row = sheet.addRow({
+                    id: rec.id,
+                    name: rec['线缆名称'],
+                    mileage: rec['铁路里程'],
+                    remark: rec.remarks
+                });
+
+                // 处理图片
+                if (rec.images && rec.images.length > 0) {
+                    // 设置行高
+                    row.height = 100;
+                    
+                    // 简单策略：把第一张图放进去，或者横向排列
+                    // 为了演示，我们只放第一张，避免Excel体积爆炸
+                    const base64 = rec.images[0]; // 只取第一张用于报表展示
+                    const imageId = workbook.addImage({
+                        base64: base64,
+                        extension: 'jpeg',
+                    });
+                    
+                    sheet.addImage(imageId, {
+                        tl: { col: 4, row: row.number - 1 },
+                        ext: { width: 100, height: 100 },
+                        editAs: 'oneCell'
+                    });
+                } else {
+                    row.height = 30;
+                }
+            }
+
+            // 3. 写入文件
+            const buffer = await workbook.xlsx.writeBuffer();
+            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            saveAs(blob, `巡视报表_共${allRecords.length}条_${new Date().getTime()}.xlsx`);
+
+        } catch (e) {
+            console.error(e);
+            alert('导出失败，可能是内存不足或图片过多。\n错误: ' + e.message);
+        } finally {
+            toggleLoading(false);
+        }
+    }
+
+    // 辅助工具
+    function toggleLoading(show, text) {
+        document.getElementById('loading-mask').style.display = show ? 'flex' : 'none';
+        if(text) document.getElementById('loading-text').innerText = text;
+    }
+
+    function previewImage(src) {
+        const w = window.open("");
+        w.document.write(`<img src="${src}" style="width:100%">`);
+    }
+
+    async function resetDatabase() {
+        if(confirm('警告：这将清空所有数据（包括照片），操作不可恢复！确定吗？')) {
+            await db.delete();
+            location.reload();
+        }
+    }
+
+    // 启动
+    initSystem();
+
+</script>
+</body>
+</html>
